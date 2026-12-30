@@ -95,6 +95,7 @@ export const QUALITY_LABEL: Record<string, { text: string; tone: Tone }> = {
 
 export const SCORE_NAME: Record<string, string> = {
   trend: '趨勢 Trend',
+  semi_sox: '費半連動 SOX',
   breadth: '廣度 Breadth',
   momentum: '動能 Momentum',
   liquidity: '量能 Liquidity',

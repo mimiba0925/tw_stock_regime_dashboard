@@ -36,13 +36,34 @@ def _series_points(s: pd.Series, n: int) -> list[dict]:
     return [{"time": d.strftime("%Y-%m-%d"), "value": _f(v)} for d, v in s.items()]
 
 
+def _align_us_strict_lag(us_series: pd.Series, tw_index: pd.DatetimeIndex) -> pd.Series:
+    """嚴格對齊美股時間軸：台灣交易日 T 僅能取 us_date < T 之美股收盤（零未來函數）。"""
+    us = us_series.dropna().sort_index()
+    if us.empty:
+        return pd.Series(np.nan, index=tw_index)
+    us_idx = us.index.tz_localize(None) if us.index.tz is not None else us.index
+    tw_idx = tw_index.tz_localize(None) if tw_index.tz is not None else tw_index
+    us_df = pd.DataFrame({"us_date": us_idx, "val": us.values})
+    tw_df = pd.DataFrame({"tw_date": tw_idx})
+    merged = pd.merge_asof(
+        tw_df,
+        us_df,
+        left_on="tw_date",
+        right_on="us_date",
+        direction="backward",
+        allow_exact_matches=False,
+    )
+    return pd.Series(merged["val"].values, index=tw_index)
+
+
 # ============================================================
 # Market features（可對任一歷史切片計算，以支援 Regime Change 比較）
 # ============================================================
 def market_features(M: pd.DataFrame) -> dict[str, Any]:
     c = M["close"]
     f: dict[str, Any] = {
-        "close": _last(c), "ma20": _last(M["ma20"]), "ma60": _last(M["ma60"]), "ma120": _last(M["ma120"]),
+        "close": _last(c), "ma20": _last(M["ma20"]), "ma60": _last(M["ma60"]),
+        "ma120": _last(M["ma120"]), "ma240": _last(M["ma240"]) if "ma240" in M else None,
         "ma20_slope": rolling_slope(M["ma20"], 20), "ma60_slope": rolling_slope(M["ma60"], 20),
         "ma120_slope": rolling_slope(M["ma120"], 20),
         "roc20": pct_change(c, 20), "roc5": pct_change(c, 5), "price_chg5": pct_change(c, 5),
@@ -54,7 +75,14 @@ def market_features(M: pd.DataFrame) -> dict[str, Any]:
     }
     s5, s20 = rolling_slope(c, 5), rolling_slope(c, 20)
     f["accel"] = None if s5 is None or s20 is None else s5 - s20
-    f["dist_ma60"] = (f["close"] / f["ma60"] - 1) if f["ma60"] else None
+    f["dist_ma20"] = (f["close"] / f["ma20"] - 1) if f["close"] and f["ma20"] else None
+    f["dist_ma60"] = (f["close"] / f["ma60"] - 1) if f["close"] and f["ma60"] else None
+    f["dist_ma240"] = (f["close"] / f["ma240"] - 1) if f["close"] and f["ma240"] else None
+    f["ma20_vs_ma60"] = (f["ma20"] / f["ma60"] - 1) if f["ma20"] and f["ma60"] else None
+    f["ma60_vs_ma120"] = (f["ma60"] / f["ma120"] - 1) if f["ma60"] and f["ma120"] else None
+    # semi_sox（嚴格 T-1 美股費半）
+    for k in ["sox_dist_ma20", "sox_dist_ma60", "sox_dist_ma200", "sox_roc20", "sox_ma20_slope"]:
+        f[k] = _last(M[k]) if k in M else None
     # breadth
     f["above_ma20"] = _last(M["above20"])
     f["above_ma60"] = _last(M["above60"])
@@ -87,7 +115,8 @@ def market_features(M: pd.DataFrame) -> dict[str, Any]:
 
 def market_subscores(f: dict) -> dict[str, dict]:
     return {
-        "trend": S.trend_score(f), "breadth": S.breadth_score(f), "momentum": S.momentum_score(f),
+        "trend": S.trend_score(f), "semi_sox": S.semi_sox_score(f),
+        "breadth": S.breadth_score(f), "momentum": S.momentum_score(f),
         "liquidity": S.liquidity_score(f), "money_flow": S.money_flow_score(f), "risk": S.risk_score(f),
     }
 
@@ -198,7 +227,7 @@ class DashboardService:
             M[f"ma{n}"] = I.sma(c, n)
         M["rsi"] = I.rsi(c)
         M["macd_hist"] = I.macd(c)["hist"]
-        M["drawdown"] = I.drawdown_from_high(c)
+        M["drawdown"] = I.drawdown_from_high(c, 120)
         M["vol20"] = I.realized_vol(c)
         turnover_src = "TWSE FMTQIK"
         if twse_tv is not None:
@@ -215,9 +244,24 @@ class DashboardService:
         for col in ["foreign", "trust", "dealer", "total"]:
             M[col] = inst[col].reindex(idx) if inst is not None else np.nan
         if prices.get("VIX") is not None:
-            M["vix"] = prices["VIX"]["close"].reindex(idx).ffill()
+            M["vix"] = _align_us_strict_lag(prices["VIX"]["close"], idx)
         if prices.get("USD/TWD") is not None:
             M["usdtwd"] = prices["USD/TWD"]["close"].reindex(idx).ffill()
+        if prices.get("SOX") is not None and not prices["SOX"].empty:
+            sc = prices["SOX"]["close"].dropna()
+            s_ma20 = I.sma(sc, 20)
+            s_ma60 = I.sma(sc, 60)
+            s_ma200 = I.sma(sc, 200)
+            s_slope = pd.Series(
+                [rolling_slope(s_ma20.iloc[: i + 1], 20) for i in range(len(s_ma20))],
+                index=sc.index,
+                dtype=float,
+            )
+            M["sox_dist_ma20"] = _align_us_strict_lag(sc / s_ma20 - 1.0, idx)
+            M["sox_dist_ma60"] = _align_us_strict_lag(sc / s_ma60 - 1.0, idx)
+            M["sox_dist_ma200"] = _align_us_strict_lag(sc / s_ma200 - 1.0, idx)
+            M["sox_roc20"] = _align_us_strict_lag(sc.pct_change(20), idx)
+            M["sox_ma20_slope"] = _align_us_strict_lag(s_slope, idx)
 
         # ---------- scores now & lookback ----------
         lb = cfg["thresholds"]["regime_change_lookback"]
@@ -248,6 +292,15 @@ class DashboardService:
             history.append({"date": Mi.index[-1].strftime("%Y-%m-%d"), "score": sc,
                             **{k: v["score"] for k, v in si.items()},
                             "regime": classify(regime_ctx(fi, si, sc))["regime"]})
+        # 5 日 EMA 平滑總分（供低換手台股雙層總開關判燈使用）
+        valid_scores = [h["score"] for h in history if h["score"] is not None]
+        score_ema5 = None
+        if valid_scores:
+            ema_ser = pd.Series(valid_scores, dtype=float).ewm(span=5, adjust=False).mean()
+            score_ema5 = round(float(ema_ser.iloc[-1]), 1)
+            ema_iter = iter(ema_ser.tolist())
+            for h in history:
+                h["score_ema5"] = round(float(next(ema_iter)), 1) if h["score"] is not None else None
         prev = history[-1 - lb] if len(history) > lb else None
         as_of = idx[-1].strftime("%Y-%m-%d")
 
@@ -279,7 +332,8 @@ class DashboardService:
         snap.data = {
             "as_of": as_of,
             "M": M, "B": B,
-            "features": f_now, "subscores": subs_now, "score": score_now, "regime": regime_now,
+            "features": f_now, "subscores": subs_now, "score": score_now, "score_ema5": score_ema5,
+            "regime": regime_now,
             "score_history": history,
             "sectors": sectors, "dispersion": dispersion,
             "stocks": stock_rows, "stock_details": stock_details,

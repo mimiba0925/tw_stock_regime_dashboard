@@ -151,6 +151,7 @@ def market_summary():
     return _envelope(snap, {
         "regime": d["regime"],
         "score": d["score"],
+        "score_ema5": d.get("score_ema5"),
         "subscores": d["subscores"],
         "score_history": d["score_history"],
         "taiex": _index_block(d["taiex"], d["meta"]["taiex"].get("source", "Yahoo Finance")),

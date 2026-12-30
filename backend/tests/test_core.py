@@ -97,22 +97,38 @@ def test_lin_clip():
 
 
 def test_market_score_weights_and_missing():
-    subs = {k: {"score": 80.0} for k in ["trend", "breadth", "momentum", "liquidity", "money_flow", "risk"]}
+    keys = ["trend", "semi_sox", "breadth", "momentum", "liquidity", "money_flow", "risk"]
+    subs = {k: {"score": 80.0} for k in keys}
     assert S.market_score(subs) == pytest.approx(80.0)
     subs["money_flow"] = {"score": None}  # 缺失不算 0
     assert S.market_score(subs) == pytest.approx(80.0)
     subs2 = {**subs, "trend": {"score": 100.0}, "money_flow": {"score": 0.0}}
-    # trend 0.25*100 + 0.15*0 + 其餘 0.60*80 = 73
-    assert S.market_score(subs2) == pytest.approx(73.0)
+    # trend 0.20*100 + money_flow 0.15*0 + 其餘 0.65*80 = 72.0
+    assert S.market_score(subs2) == pytest.approx(72.0)
 
 
 def test_trend_score_bullish_alignment():
-    f = {"close": 110, "ma20": 105, "ma60": 100, "ma120": 95, "ma20_slope": 0.003,
-         "ma60_slope": 0.002, "dist_ma60": 0.08}
+    f = {"close": 115, "ma20": 110, "ma60": 104, "ma120": 97, "ma240": 100,
+         "ma20_slope": 0.003, "ma60_slope": 0.002, "dist_ma60": 0.08}
     assert S.trend_score(f)["score"] == pytest.approx(100.0)
-    f_bear = {"close": 90, "ma20": 95, "ma60": 100, "ma120": 105, "ma20_slope": -0.003,
-              "ma60_slope": -0.002, "dist_ma60": -0.10}
+    f_bear = {"close": 85, "ma20": 90, "ma60": 96, "ma120": 103, "ma240": 100,
+              "ma20_slope": -0.003, "ma60_slope": -0.002, "dist_ma60": -0.10}
     assert S.trend_score(f_bear)["score"] == pytest.approx(0.0)
+    # 平滑驗證：微幅跨過均線不應出現 0/100 斷崖跳動
+    f_mid1 = {"close": 99.9, "ma20": 100.0, "ma60": 100.0, "ma120": 100.0, "ma240": 100.0,
+              "ma20_slope": 0.0, "ma60_slope": 0.0, "dist_ma60": -0.001}
+    f_mid2 = {"close": 100.1, "ma20": 100.0, "ma60": 100.0, "ma120": 100.0, "ma240": 100.0,
+              "ma20_slope": 0.0, "ma60_slope": 0.0, "dist_ma60": 0.001}
+    assert abs(S.trend_score(f_mid2)["score"] - S.trend_score(f_mid1)["score"]) < 2.0
+
+
+def test_semi_sox_score():
+    f_bull = {"sox_dist_ma20": 0.06, "sox_dist_ma60": 0.09, "sox_dist_ma200": 0.15,
+              "sox_roc20": 0.12, "sox_ma20_slope": 0.005}
+    assert S.semi_sox_score(f_bull)["score"] == pytest.approx(100.0)
+    f_bear = {"sox_dist_ma20": -0.06, "sox_dist_ma60": -0.09, "sox_dist_ma200": -0.15,
+              "sox_roc20": -0.12, "sox_ma20_slope": -0.005}
+    assert S.semi_sox_score(f_bear)["score"] == pytest.approx(0.0)
 
 
 def test_stock_score():

@@ -64,7 +64,7 @@ export function MarketDashboard({ onOpenStock, onOpenTab }: { onOpenStock: (sym:
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 pt-2 border-t line">
-            {(['trend', 'breadth', 'momentum', 'liquidity', 'money_flow', 'risk'] as const).map((k) => (
+            {(['trend', 'semi_sox', 'breadth', 'money_flow', 'risk', 'momentum', 'liquidity'] as const).map((k) => (
               <ScoreBar key={k} label={SCORE_NAME[k]} v={subs[k]?.score} />
             ))}
           </div>
