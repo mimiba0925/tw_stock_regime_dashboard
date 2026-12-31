@@ -283,24 +283,45 @@ class DashboardService:
             }
 
         regime_now = classify(regime_ctx(f_now, subs_now, score_now))
-        history = []
-        for back in range(min(20, len(M) - 130), -1, -1):
+        # 回溯最多 45 個交易日以穩定計算 EMA5 / EMA20 分數趨勢四象限，前端熱力圖保留最近 21 日
+        full_history = []
+        for back in range(min(45, len(M) - 130), -1, -1):
             Mi = M.iloc[: len(M) - back]
             fi = market_features(Mi)
             si = market_subscores(fi)
             sc = S.market_score(si)
-            history.append({"date": Mi.index[-1].strftime("%Y-%m-%d"), "score": sc,
-                            **{k: v["score"] for k, v in si.items()},
-                            "regime": classify(regime_ctx(fi, si, sc))["regime"]})
-        # 5 日 EMA 平滑總分（供低換手台股雙層總開關判燈使用）
-        valid_scores = [h["score"] for h in history if h["score"] is not None]
+            full_history.append({"date": Mi.index[-1].strftime("%Y-%m-%d"), "score": sc,
+                                 **{k: v["score"] for k, v in si.items()},
+                                 "regime": classify(regime_ctx(fi, si, sc))["regime"]})
+        valid_scores = [h["score"] for h in full_history if h["score"] is not None]
         score_ema5 = None
+        score_ema20 = None
+        score_quadrant = None
         if valid_scores:
-            ema_ser = pd.Series(valid_scores, dtype=float).ewm(span=5, adjust=False).mean()
-            score_ema5 = round(float(ema_ser.iloc[-1]), 1)
-            ema_iter = iter(ema_ser.tolist())
-            for h in history:
-                h["score_ema5"] = round(float(next(ema_iter)), 1) if h["score"] is not None else None
+            ser_sc = pd.Series(valid_scores, dtype=float)
+            ema5_ser = ser_sc.ewm(span=5, adjust=False).mean()
+            ema20_ser = ser_sc.ewm(span=20, adjust=False).mean()
+            score_ema5 = round(float(ema5_ser.iloc[-1]), 1)
+            score_ema20 = round(float(ema20_ser.iloc[-1]), 1)
+            ema5_iter = iter(ema5_ser.tolist())
+            ema20_iter = iter(ema20_ser.tolist())
+            for h in full_history:
+                if h["score"] is not None:
+                    h["score_ema5"] = round(float(next(ema5_iter)), 1)
+                    h["score_ema20"] = round(float(next(ema20_iter)), 1)
+                else:
+                    h["score_ema5"] = None
+                    h["score_ema20"] = None
+            rising = score_ema5 > score_ema20
+            if score_ema5 >= 45 and rising:
+                score_quadrant = {"code": "Q1", "label": "高分向上", "tone": "positive", "rising": True, "no_trim": False}
+            elif score_ema5 >= 45:
+                score_quadrant = {"code": "Q2", "label": "高分轉弱", "tone": "caution", "rising": False, "no_trim": False}
+            elif rising:
+                score_quadrant = {"code": "Q3", "label": "低分回升", "tone": "positive", "rising": True, "no_trim": True}
+            else:
+                score_quadrant = {"code": "Q4", "label": "低分下殺", "tone": "negative", "rising": False, "no_trim": False}
+        history = full_history[-21:]
         prev = history[-1 - lb] if len(history) > lb else None
         as_of = idx[-1].strftime("%Y-%m-%d")
 
@@ -332,7 +353,8 @@ class DashboardService:
         snap.data = {
             "as_of": as_of,
             "M": M, "B": B,
-            "features": f_now, "subscores": subs_now, "score": score_now, "score_ema5": score_ema5,
+            "features": f_now, "subscores": subs_now, "score": score_now,
+            "score_ema5": score_ema5, "score_ema20": score_ema20, "score_quadrant": score_quadrant,
             "regime": regime_now,
             "score_history": history,
             "sectors": sectors, "dispersion": dispersion,

@@ -152,6 +152,8 @@ def market_summary():
         "regime": d["regime"],
         "score": d["score"],
         "score_ema5": d.get("score_ema5"),
+        "score_ema20": d.get("score_ema20"),
+        "score_quadrant": d.get("score_quadrant"),
         "subscores": d["subscores"],
         "score_history": d["score_history"],
         "taiex": _index_block(d["taiex"], d["meta"]["taiex"].get("source", "Yahoo Finance")),

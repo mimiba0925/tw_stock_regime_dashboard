@@ -50,11 +50,23 @@ export function MarketDashboard({ onOpenStock, onOpenTab }: { onOpenStock: (sym:
         <Card title="1. MARKET REGIME 市場狀態" question="現在台股是強還是弱？處於什麼 Regime？" className="lg:col-span-5">
           <div className="flex items-center justify-between gap-3">
             <div className="flex flex-col gap-1.5">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <span className={`inline-block w-3 h-3 rounded-full bg-tone-${reg.tone ?? 'neutral'}`} style={{ background: reg.tone === 'positive' ? '#22a06b' : reg.tone === 'negative' ? '#e5484d' : reg.tone === 'caution' ? '#d4a72c' : '#8b949e' }} />
                 <span className={`text-xl font-bold tone-${reg.tone ?? 'neutral'}`}>{reg.label ?? NA}</span>
                 <Pill tone={reg.tone ?? 'neutral'}>{reg.regime}</Pill>
+                {S.score_quadrant && (
+                  <Pill tone={S.score_quadrant.tone ?? 'neutral'}>
+                    {S.score_quadrant.code} {S.score_quadrant.label}
+                  </Pill>
+                )}
               </div>
+              {isNum(S.score_ema5) && isNum(S.score_ema20) && (
+                <div className="text-[11px] muted num">
+                  分數趨勢：EMA5 <span className="font-semibold">{S.score_ema5.toFixed(1)}</span>{' '}
+                  {S.score_ema5 > S.score_ema20 ? '↗ >' : '↘ ≤'} EMA20 <span className="font-semibold">{S.score_ema20.toFixed(1)}</span>
+                  {S.score_quadrant?.no_trim ? '（低分回升期・禁降倉）' : ''}
+                </div>
+              )}
               <ul className="text-[11px] muted list-disc list-inside space-y-0.5">
                 {(reg.reasons ?? []).map((r: string, i: number) => <li key={i}>{r}</li>)}
               </ul>
